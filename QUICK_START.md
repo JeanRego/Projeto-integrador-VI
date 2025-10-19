@@ -182,15 +182,3 @@ Quer testar se o sistema aguenta muitos alertas?
 python3 docs/load-test-example.py
 ```
 
-Escolha a opção de teste de stress!
-
-## 📞 Precisa de Ajuda?
-
-- 📖 Documentação completa: [README.md](README.md)
-- 🔧 API Docs interativa: http://localhost:8000/docs
-- 📊 Dashboard: http://localhost:3000
-
----
-
-**Pronto! Sua plataforma IoT está funcionando! 🎉**
-
