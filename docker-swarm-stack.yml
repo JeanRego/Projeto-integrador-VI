@@ -1,0 +1,218 @@
+
+services:
+  api:
+    image: iot-platform-api:latest
+    networks:
+      - iot-network
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/iot_platform
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+    deploy:
+      mode: replicated
+      replicas: 3
+      
+      # Configuração de Autoscaling
+      placement:
+        max_replicas_per_node: 3
+      
+      # Política de atualização
+      update_config:
+        parallelism: 2
+        delay: 10s
+        failure_action: rollback
+        order: start-first
+      
+      # Política de restart
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      
+      # Recursos e Limites
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+      
+      # Labels para monitoramento
+      labels:
+        - "com.docker.stack.namespace=iot-platform"
+        - "com.docker.service.name=api"
+        - "autoscale=true"
+        - "autoscale.min=3"
+        - "autoscale.max=10"
+        - "autoscale.target_cpu=70"
+        - "autoscale.target_memory=80"
+
+  # PostgreSQL
+  db:
+    image: postgres:16-alpine
+    networks:
+      - iot-network
+    environment:
+      - POSTGRES_DB=iot_platform
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 1G
+
+  # Elasticsearch
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
+    ports:
+      - "9200:9200"
+    networks:
+      - iot-network
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '2'
+          memory: 3G
+        reservations:
+          cpus: '1'
+          memory: 2G
+
+  # Kibana - Interface de visualização do Elasticsearch
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.12.0
+    ports:
+      - "5601:5601"
+    networks:
+      - iot-network
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - SERVER_NAME=kibana
+      - SERVER_HOST=0.0.0.0
+      - xpack.security.enabled=false
+      - NODE_OPTIONS=--max-old-space-size=512
+    depends_on:
+      - elasticsearch
+    deploy:
+      mode: replicated
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 768M
+        reservations:
+          cpus: '0.25'
+          memory: 384M
+
+  # Frontend Next.js
+  frontend:
+    image: iot-platform-frontend:latest
+    networks:
+      - iot-network
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://api:8000
+    deploy:
+      mode: replicated
+      replicas: 2
+      update_config:
+        parallelism: 1
+        delay: 10s
+      restart_policy:
+        condition: on-failure
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 256M
+      labels:
+        - "autoscale=true"
+        - "autoscale.min=2"
+        - "autoscale.max=5"
+
+  # NGINX Load Balancer
+  nginx:
+    image: nginx:alpine
+    networks:
+      - iot-network
+    ports:
+      - "80:80"
+    configs:
+      - source: nginx_config
+        target: /etc/nginx/nginx.conf
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  # Autoscaler Service (Orbiter)
+  autoscaler:
+    image: gianarb/orbiter:latest
+    networks:
+      - iot-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - SWARM_ENDPOINT=unix:///var/run/docker.sock
+      - SCALE_UP_THRESHOLD=80
+      - SCALE_DOWN_THRESHOLD=30
+      - CHECK_INTERVAL=30s
+    deploy:
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+volumes:
+  postgres_data:
+    driver: local
+  elasticsearch_data:
+    driver: local
+
+networks:
+  iot-network:
+    driver: overlay
+    attachable: true
+
+configs:
+  nginx_config:
+    file: ./infrastructure/nginx.conf
+
